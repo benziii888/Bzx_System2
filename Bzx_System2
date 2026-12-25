@@ -1,0 +1,430 @@
+--[[
+	BZX HUB — Loader (no key)
+	Langsung muat hub, tanpa lisensi / Discord / trial.
+]]
+
+local httpService = game:GetService("HttpService")
+local playersService = game:GetService("Players")
+local userInputService = game:GetService("UserInputService")
+local tweenService = game:GetService("TweenService")
+local textService = game:GetService("TextService")
+local _, coreGui = pcall(function()
+	return game:GetService("CoreGui")
+end)
+
+local env = (getgenv and getgenv()) or _G
+
+if env.__BZX_LOADER_BUSY then
+	return
+end
+env.__BZX_LOADER_BUSY = true
+
+local httpRequest = request
+	or http_request
+	or (syn and syn.request)
+	or (http and http.request)
+	or (fluxus and fluxus.request)
+
+-- ============================ CONFIG ============================
+-- Isi URL API kalau hub masih di-serve remote. Kosong = skip remote, hanya toast.
+local CONFIG = {
+	API = "", -- contoh: "https://example.com/api/load"
+	RECHECK = 45,
+	MAX_FAIL = 4,
+	BEAT_EVERY = 3,
+}
+
+local TITLE = "BZX HUB"
+
+-- ============================ FILE ============================
+local canFile = (readfile and writefile and isfile) and true or false
+
+local function readSaved(name)
+	if canFile and isfile(name) then
+		local ok, value = pcall(readfile, name)
+		if ok and value then
+			return value
+		end
+	end
+end
+
+local function save(name, value)
+	if canFile then
+		pcall(writefile, name, value)
+	end
+end
+
+-- ============================ TEMA ============================
+local FD, FB, FS = Enum.Font.GothamBold, Enum.Font.GothamMedium, Enum.Font.Gotham
+local WHITE = Color3.new(1, 1, 1)
+local BONE = Color3.fromRGB(244, 244, 244)
+local MUTE = Color3.fromRGB(158, 158, 162)
+local SUBTLE = Color3.fromRGB(150, 150, 156)
+local ON = Color3.fromRGB(72, 214, 140)
+local AMBER = Color3.fromRGB(245, 197, 66)
+local ERR = Color3.fromRGB(255, 96, 96)
+local GLASS_SEQ = ColorSequence.new(Color3.fromRGB(139, 139, 139), Color3.fromRGB(42, 42, 42))
+local PANEL_SEQ = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(26, 26, 26)),
+	ColorSequenceKeypoint.new(0.45, Color3.fromRGB(19, 19, 19)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(12, 12, 12)),
+})
+
+-- ============================ HELPER UI ============================
+local function new(class, props, parent)
+	local object = Instance.new(class)
+	for key, value in pairs(props or {}) do
+		object[key] = value
+	end
+	if parent then
+		object.Parent = parent
+	end
+	return object
+end
+
+local function corner(object, radius)
+	return new("UICorner", { CornerRadius = UDim.new(0, radius) }, object)
+end
+
+local function stroke(object, color, thickness, transparency)
+	return new("UIStroke", {
+		Color = color,
+		Thickness = thickness or 1,
+		Transparency = transparency or 0,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+	}, object)
+end
+
+local function glassRim(object, transparency, thickness)
+	local rim = stroke(object, WHITE, thickness or 1, transparency or 0.36)
+	new("UIGradient", { Rotation = 90, Color = GLASS_SEQ }, rim)
+	return rim
+end
+
+local function label(parent, text, size, color, font, props)
+	local data = {
+		Text = text,
+		TextSize = size,
+		TextColor3 = color,
+		Font = font or FB,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	}
+	for key, value in pairs(props or {}) do
+		data[key] = value
+	end
+	return new("TextLabel", data, parent)
+end
+
+local function tween(object, duration, props, style)
+	tweenService
+		:Create(object, TweenInfo.new(duration, style or Enum.EasingStyle.Quint, Enum.EasingDirection.Out), props)
+		:Play()
+end
+
+local function mount(gui)
+	local ok = pcall(function()
+		gui.Parent = (gethui and gethui()) or coreGui
+	end)
+	if not ok or not gui.Parent then
+		gui.Parent = playersService.LocalPlayer:WaitForChild("PlayerGui")
+	end
+end
+
+-- ============================ TOAST ============================
+local TOAST_TINT = {
+	ok = { Color3.fromRGB(14, 46, 40), Color3.fromRGB(56, 224, 186) },
+	warn = { Color3.fromRGB(56, 46, 12), Color3.fromRGB(245, 197, 66) },
+	err = { Color3.fromRGB(62, 20, 24), Color3.fromRGB(255, 96, 96) },
+	info = { Color3.fromRGB(44, 44, 48), Color3.fromRGB(235, 235, 238) },
+}
+
+local function toastGlyph(parent, kind, color)
+	local glyph = new("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(18, 18),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ZIndex = 9,
+	}, parent)
+	new("UIScale", { Scale = 0.72 }, glyph)
+	local function bar(x, y, w, h, rotation)
+		local frame = new("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset(x, y),
+			Size = UDim2.fromOffset(w, h),
+			Rotation = rotation or 0,
+			BackgroundColor3 = color,
+			BorderSizePixel = 0,
+			ZIndex = 9,
+		}, glyph)
+		new("UICorner", { CornerRadius = UDim.new(0.5, 0) }, frame)
+	end
+	if kind == "ok" then
+		bar(5.8, 10.8, 2.4, 6, -45)
+		bar(11, 9, 2.4, 10.5, 45)
+	elseif kind == "err" then
+		bar(9, 9, 2.4, 12, 45)
+		bar(9, 9, 2.4, 12, -45)
+	elseif kind == "warn" then
+		bar(9, 6.5, 2.6, 8)
+		bar(9, 14, 2.6, 2.6)
+	else
+		bar(9, 4.5, 2.6, 2.6)
+		bar(9, 11, 2.6, 8)
+	end
+end
+
+local function textWidth(text, size, font)
+	if text == "" then
+		return 0
+	end
+	local ok, value = pcall(function()
+		return textService:GetTextSize(text, size, font, Vector2.new(4000, 400)).X
+	end)
+	return ok and value or #text * size * 0.55
+end
+
+local currentToast
+local function dismissToast(toastObject)
+	if not toastObject or toastObject.gone then
+		return
+	end
+	toastObject.gone = true
+	if currentToast == toastObject then
+		currentToast = nil
+	end
+	tween(toastObject.frame, 0.28, {
+		GroupTransparency = 1,
+		Position = UDim2.new(0.5, 0, 1, -50),
+	}, Enum.EasingStyle.Quad)
+	task.delay(0.35, function()
+		toastObject.gui:Destroy()
+	end)
+end
+
+local function toast(title, text, kind)
+	kind = TOAST_TINT[kind] and kind or "info"
+	text = tostring(text or "")
+	dismissToast(currentToast)
+	local tint = TOAST_TINT[kind]
+	local textX, padRight = 42, 14
+	local textW = math.clamp(math.ceil(math.max(textWidth(title, 12, FD), textWidth(text, 11, FB))) + 4, 128, 258)
+	local lineH, lines = 14, 0
+	if text ~= "" then
+		lines = 1
+		pcall(function()
+			lineH = math.max(textService:GetTextSize("Ag", 11, FB, Vector2.new(400, 200)).Y, 11)
+			local height = textService:GetTextSize(text, 11, FB, Vector2.new(textW, 4000)).Y
+			lines = math.clamp(math.floor(height / lineH + 0.5), 1, 2)
+		end)
+	end
+	local contentH = 14 + (lines > 0 and (2 + lines * lineH) or 0)
+	local W, H = textX + padRight + textW, math.max(42, contentH + 16)
+	local top = math.floor((H - contentH) / 2)
+	local gui = new("ScreenGui", {
+		Name = "BZXToast",
+		ResetOnSpawn = false,
+		IgnoreGuiInset = true,
+		DisplayOrder = 1200,
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	})
+	mount(gui)
+	local frame = new("CanvasGroup", {
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 1, -56),
+		Size = UDim2.fromOffset(W, H),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		GroupTransparency = 1,
+	}, gui)
+	corner(frame, 16)
+	glassRim(frame, 0.5)
+	local surface = new("Frame", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = WHITE,
+		BackgroundTransparency = 0.04,
+		BorderSizePixel = 0,
+	}, frame)
+	new("UIGradient", { Rotation = 90, Color = PANEL_SEQ }, surface)
+	local tile = new("Frame", {
+		Position = UDim2.fromOffset(10, math.floor((H - 26) / 2)),
+		Size = UDim2.fromOffset(26, 26),
+		BackgroundColor3 = tint[1],
+		BorderSizePixel = 0,
+		ZIndex = 6,
+	}, frame)
+	corner(tile, 13)
+	stroke(tile, WHITE, 1, 0.9)
+	toastGlyph(tile, kind, tint[2])
+	label(frame, title, 12, BONE, FD, {
+		Position = UDim2.fromOffset(textX, top),
+		Size = UDim2.fromOffset(textW, 14),
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		TextYAlignment = Enum.TextYAlignment.Top,
+		ZIndex = 8,
+	})
+	if lines > 0 then
+		label(frame, text, 11, SUBTLE, FB, {
+			Position = UDim2.fromOffset(textX, top + 16),
+			Size = UDim2.fromOffset(textW, lines * lineH + 2),
+			TextWrapped = true,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			TextYAlignment = Enum.TextYAlignment.Top,
+			ZIndex = 8,
+		})
+	end
+	local toastObject = { gui = gui, frame = frame, gone = false }
+	currentToast = toastObject
+	tween(frame, 0.4, { GroupTransparency = 0, Position = UDim2.new(0.5, 0, 1, -66) })
+	task.delay(math.clamp(#text * 0.04 + 1.6, 2, 3.4), function()
+		dismissToast(toastObject)
+	end)
+end
+
+-- ============================ LOAD SCRIPT ============================
+local function runScript(source)
+	if type(source) ~= "string" or source == "" then
+		return false, "Source kosong"
+	end
+	local fn, err = loadstring(source)
+	if not fn then
+		return false, tostring(err)
+	end
+	task.spawn(function()
+		local ok, runtimeError = pcall(fn)
+		if not ok then
+			warn("[BZX] Error saat jalan: " .. tostring(runtimeError))
+		end
+	end)
+	return true
+end
+
+local function callRemote()
+	if not CONFIG.API or CONFIG.API == "" then
+		return nil, "API belum diisi"
+	end
+	if not httpRequest then
+		return nil, "Executor tidak mendukung http request"
+	end
+	local ok, response = pcall(httpRequest, {
+		Url = CONFIG.API,
+		Method = "POST",
+		Headers = { ["Content-Type"] = "application/json" },
+		Body = httpService:JSONEncode({ mode = "load", hub = "BZX" }),
+	})
+	if not ok or type(response) ~= "table" or not response.Body then
+		return nil, "Gagal terhubung ke server"
+	end
+	local okJson, data = pcall(httpService.JSONDecode, httpService, response.Body)
+	if not okJson or type(data) ~= "table" then
+		return nil, "Respon server tidak valid"
+	end
+	return data
+end
+
+-- Coba load file lokal dulu (kalau ada BZX_Hub di workspace executor).
+local function tryLocalHub()
+	local candidates = {
+		"BZX_Hub.lua",
+		"BZX_Hub_Fixed.lua",
+		"BZXHub.lua",
+		"bzx_hub.lua",
+	}
+	for _, name in ipairs(candidates) do
+		local src = readSaved(name)
+		if src and #src > 50 then
+			return src, name
+		end
+	end
+	return nil
+end
+
+local function hardStop()
+	pcall(function()
+		if env.__DPAPI and env.__DPAPI.Stop then
+			env.__DPAPI.Stop()
+		end
+	end)
+	pcall(function()
+		if type(env.NonoCleanup) == "function" then
+			env.NonoCleanup()
+		end
+	end)
+	pcall(function()
+		if env.__AP13HUB_STOP then
+			env.__AP13HUB_STOP()
+		end
+	end)
+	pcall(function()
+		if type(env.AutoRhythm) == "table" and type(env.AutoRhythm.Destroy) == "function" then
+			env.AutoRhythm.Destroy()
+		end
+	end)
+	pcall(function()
+		if env.__BZX_STOP then
+			env.__BZX_STOP()
+		end
+	end)
+end
+
+-- License stub agar hub lama yang masih panggil __DP_LIC tidak error.
+env.__DP_LIC = {
+	get = function()
+		return {
+			label = "BZX",
+			left = nil,
+			frac = 1,
+			timeText = "∞",
+			keyText = "BZX HUB",
+			discord = "",
+		}
+	end,
+	swap = function() end,
+	discord = function() end,
+}
+
+env.__BZX_LIC = env.__DP_LIC
+
+-- ============================ ALUR UTAMA ============================
+task.spawn(function()
+	toast(TITLE, "Memuat…", "info")
+
+	-- 1) File lokal
+	local localSrc, localName = tryLocalHub()
+	if localSrc then
+		hardStop()
+		local ok, err = runScript(localSrc)
+		if ok then
+			toast(TITLE, "Hub dimuat (" .. tostring(localName) .. ")", "ok")
+		else
+			toast(TITLE, "Gagal compile: " .. tostring(err), "err")
+		end
+		env.__BZX_LOADER_BUSY = nil
+		return
+	end
+
+	-- 2) Remote (opsional)
+	if CONFIG.API ~= "" then
+		local data, err = callRemote()
+		if data and (data.ok == true or data.script) and type(data.script) == "string" then
+			hardStop()
+			local ok, runErr = runScript(data.script)
+			if ok then
+				toast(TITLE, "Script dimuat", "ok")
+			else
+				toast(TITLE, "Gagal compile: " .. tostring(runErr), "err")
+			end
+			env.__BZX_LOADER_BUSY = nil
+			return
+		end
+		toast(TITLE, (data and data.error) or err or "Gagal load remote", "err")
+		env.__BZX_LOADER_BUSY = nil
+		return
+	end
+
+	toast(TITLE, "Tidak ada hub lokal / API. Taruh BZX_Hub.lua di workspace executor.", "warn")
+	env.__BZX_LOADER_BUSY = nil
+end)
